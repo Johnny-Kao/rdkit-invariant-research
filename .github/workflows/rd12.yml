@@ -1,0 +1,75 @@
+name: RD-12 native A-B
+on:
+  push:
+    branches: [main]
+    paths: ['rd12/**', '.github/workflows/rd12.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RDBASE: ${{ github.workspace }}/upstream
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rdkit/rdkit
+          ref: 2b54009e0b381fa12447402412dd0701d16f8138
+          path: upstream
+          persist-credentials: false
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-all-dev libeigen3-dev ninja-build
+      - name: Configure native probe
+        run: |
+          cp rd12/probe.cpp upstream/Code/GraphMol/MolStandardize/rd12_probe.cpp
+          printf '\nrdkit_test(rd12Probe rd12_probe.cpp LINK_LIBRARIES MolStandardize)\n' >> upstream/Code/GraphMol/MolStandardize/CMakeLists.txt
+          cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DRDK_BUILD_PYTHON_WRAPPERS=OFF -DRDK_BUILD_BOOST_PYTHON_WRAPPERS=OFF \
+            -DRDK_BUILD_CPP_TESTS=ON -DRDK_INSTALL_STATIC_LIBS=OFF \
+            -DRDK_BUILD_CHEMDRAW_SUPPORT=OFF -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
+            -DRDK_BUILD_MAEPARSER_SUPPORT=OFF -DRDK_BUILD_DESCRIPTORS3D=OFF \
+            -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF -DRDK_USE_BOOST_STACKTRACE=OFF \
+            -DRDK_BUILD_CAIRO_SUPPORT=OFF -DRDK_BUILD_FREETYPE_SUPPORT=OFF
+      - name: Build baseline
+        run: cmake --build build --target rd12Probe molTautomerTest molStandardizeTautomerCatch --parallel 2
+      - name: Run baseline
+        id: baseline
+        continue-on-error: true
+        run: |
+          mkdir -p results
+          /usr/bin/time -v -o results/baseline.resources build/bin/rd12Probe upstream/Data/NCI/first_5K.smi baseline 2>results/baseline.stderr | tee results/baseline.txt
+      - name: Apply experimental fix and rebuild
+        run: |
+          python3 rd12/fix.py upstream
+          git -C upstream diff -- Code/GraphMol/MolStandardize/Tautomer.cpp
+          cmake --build build --target rd12Probe molTautomerTest molStandardizeTautomerCatch --parallel 2
+      - name: Run fixed
+        id: fixed
+        continue-on-error: true
+        run: |
+          /usr/bin/time -v -o results/fixed.resources build/bin/rd12Probe upstream/Data/NCI/first_5K.smi fixed 2>results/fixed.stderr | tee results/fixed.txt
+      - name: Upstream tautomer tests
+        id: upstream_tests
+        continue-on-error: true
+        run: ctest --test-dir build --output-on-failure -R '^(molTautomerTest|molStandardizeTautomerCatch)$' | tee results/upstream-tests.txt
+      - name: Gate
+        if: always()
+        env:
+          BASELINE: ${{ steps.baseline.outcome }}
+          FIXED: ${{ steps.fixed.outcome }}
+          UPSTREAM: ${{ steps.upstream_tests.outcome }}
+        run: |
+          echo "baseline=$BASELINE fixed=$FIXED upstream_tests=$UPSTREAM"
+          test "$BASELINE" = success
+          test "$FIXED" = success
+          test "$UPSTREAM" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rd12-native-results
+          path: results/
