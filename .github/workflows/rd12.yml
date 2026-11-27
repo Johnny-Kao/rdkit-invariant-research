@@ -28,8 +28,8 @@ jobs:
           persist-credentials: false
       - name: Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libboost-all-dev libeigen3-dev ninja-build
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y libboost-all-dev libeigen3-dev ninja-build
       - name: Configure native probe
         run: |
           cp rd12/probe.cpp upstream/Code/GraphMol/MolStandardize/rd12_probe.cpp
