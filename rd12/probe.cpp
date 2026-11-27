@@ -104,7 +104,9 @@ int main(int argc, char **argv) {
     "N=C1NC(=O)[CH](S1)C2=CC=CC=C2",
     "N=C1C=CC(C(=O)O)C=N1",
     "Nc1nc(O)cs1",
-    "N=c1[nH]c(O)cs1"
+    "N=c1[nH]c(O)cs1",
+    // NCI 3822: aromaticity-sensitive benzoquinone connectivity filter.
+    "OC1=NC2=C(C=C(C=C2C(=N1)O)[N+]([O-])=O)[N+]([O-])=O"
   };
   std::string stage;
   for (size_t i = 0; i < cases.size(); ++i)
