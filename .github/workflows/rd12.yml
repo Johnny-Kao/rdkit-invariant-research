@@ -6,6 +6,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: rd12-native-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   native:
     runs-on: ubuntu-24.04
@@ -27,7 +33,7 @@ jobs:
       - name: Configure native probe
         run: |
           cp rd12/probe.cpp upstream/Code/GraphMol/MolStandardize/rd12_probe.cpp
-          printf '\nrdkit_test(rd12Probe rd12_probe.cpp LINK_LIBRARIES MolStandardize)\n' >> upstream/Code/GraphMol/MolStandardize/CMakeLists.txt
+          printf '\nrdkit_test(rd12Probe rd12_probe.cpp LINK_LIBRARIES MolStandardize)\nset_target_properties(rd12Probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n' >> upstream/Code/GraphMol/MolStandardize/CMakeLists.txt
           cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DRDK_BUILD_PYTHON_WRAPPERS=OFF -DRDK_BUILD_BOOST_PYTHON_WRAPPERS=OFF \
             -DRDK_BUILD_CPP_TESTS=ON -DRDK_INSTALL_STATIC_LIBS=OFF \
@@ -56,7 +62,7 @@ jobs:
       - name: Upstream tautomer tests
         id: upstream_tests
         continue-on-error: true
-        run: ctest --test-dir build --output-on-failure -R '^(molTautomerTest|molStandardizeTautomerCatch)$' | tee results/upstream-tests.txt
+        run: ctest --test-dir build --no-tests=error --output-on-failure -R '^(molTautomerTest|molStandardizeTautomerCatch)$' | tee results/upstream-tests.txt
       - name: Gate
         if: always()
         env:
