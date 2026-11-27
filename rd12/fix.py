@@ -15,4 +15,10 @@ for old, new in changes.items():
     if s.count(old) != 1:
         raise RuntimeError(f"Expected exactly one occurrence: {old}")
     s = s.replace(old, new)
+old = '  //   - connectivitySmarts: bond-order-agnostic pattern for pre-screening'
+new = ('  //   - connectivitySmarts: bond-order- and aromaticity-agnostic pattern\n'
+       '  //     for pre-screening')
+if s.count(old) != 1:
+    raise RuntimeError('Expected exactly one connectivity comment')
+s = s.replace(old, new)
 p.write_text(s)
