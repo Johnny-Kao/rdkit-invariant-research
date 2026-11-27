@@ -1,5 +1,6 @@
 #include "Tautomer.h"
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/RDLog.h>
 #include <chrono>
@@ -22,16 +23,19 @@ struct Stats {
 };
 
 void check(const std::string &smi, const std::string &id, Stats &stats,
-           bool targeted) {
+           bool targeted, std::string &stage) {
+  stage = "parse";
   std::unique_ptr<ROMol> mol(SmilesToMol(smi));
   if (!mol) {
     if (targeted) throw std::runtime_error("invalid targeted input");
     return;
   }
+  stage = "enumerate";
   TautomerEnumerator te;
   auto res = te.enumerate(*mol);
   if (res.empty()) return;
   ++stats.molecules;
+  stage = "score";
   auto opt = TS::makeOptimizedScorer(*mol);
   bool diff = false;
   for (size_t i = 0; i < res.size(); ++i) {
@@ -68,13 +72,15 @@ void check(const std::string &smi, const std::string &id, Stats &stats,
     if (i % 2) { measure(false); measure(true); }
     else { measure(true); measure(false); }
   }
+  stage = "canonicalize-default";
   std::unique_ptr<ROMol> actual(te.canonicalize(*mol));
+  stage = "canonicalize-full";
   std::unique_ptr<ROMol> reference(te.canonicalize(*mol, TS::scoreTautomer));
+  stage = "canonical-smiles";
   auto a = MolToSmiles(*actual), b = MolToSmiles(*reference);
   if (a != b) {
     ++stats.canonicalDiff;
-    if (targeted || stats.canonicalDiff <= 20)
-      std::cout << "CANONICAL " << id << " input=" << smi
+    std::cout << "CANONICAL " << id << " input=" << smi
                 << " optimized=" << a << " full=" << b << "\n";
   }
   if (targeted) std::cout << "CASE " << id << " scoreDiff=" << diff
@@ -100,18 +106,47 @@ int main(int argc, char **argv) {
     "Nc1nc(O)cs1",
     "N=c1[nH]c(O)cs1"
   };
+  std::string stage;
   for (size_t i = 0; i < cases.size(); ++i)
-    check(cases[i], std::to_string(i), target, true);
+    check(cases[i], std::to_string(i), target, true, stage);
   report("target", target);
   std::ifstream in(argv[1]);
   if (!in) throw std::runtime_error("cannot open NCI corpus");
   std::string line, smi, id;
+  size_t rows = 0, rejected = 0, empty = 0;
   while (std::getline(in, line)) {
     std::istringstream row(line);
-    if (row >> smi >> id) check(smi, id, corpus, false);
+    if (!(row >> smi >> id)) continue;
+    ++rows;
+    Stats one;
+    try {
+      check(smi, id, one, false, stage);
+    } catch (const AtomValenceException &e) {
+      ++rejected;
+      std::cout << "VALENCE " << id << " " << stage << " " << smi
+                << " " << e.what() << std::endl;
+      continue;
+    }
+    if (!one.molecules) {
+      ++empty;
+      std::cout << "EMPTY " << id << " " << stage << " " << smi << std::endl;
+      continue;
+    }
+    corpus.molecules += one.molecules;
+    corpus.forms += one.forms;
+    corpus.scoreDiff += one.scoreDiff;
+    corpus.canonicalDiff += one.canonicalDiff;
+    corpus.optimizedMs += one.optimizedMs;
+    corpus.fullMs += one.fullMs;
+    if (one.scoreDiff || one.canonicalDiff)
+      std::cout << "DIFF " << id << " score=" << one.scoreDiff
+                << " canonical=" << one.canonicalDiff << "\n";
   }
+  std::cout << "COVERAGE rows=" << rows << " valence=" << rejected
+            << " empty=" << empty << std::endl;
+
   report("corpus", corpus);
-  if (corpus.molecules < 4900) return 3;
+  if (corpus.molecules < 4900 || rows != corpus.molecules + rejected + empty) return 3;
   const std::string mode(argv[2]);
   if (mode == "baseline") return target.canonicalDiff > 0 ? 0 : 4;
   if (mode == "fixed") return target.scoreDiff == 0 && target.canonicalDiff == 0 ? 0 : 5;

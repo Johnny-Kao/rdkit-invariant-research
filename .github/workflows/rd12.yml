@@ -63,17 +63,23 @@ jobs:
         id: upstream_tests
         continue-on-error: true
         run: ctest --test-dir build --no-tests=error --output-on-failure -R '^(molTautomerTest|molStandardizeTautomerCatch)$' | tee results/upstream-tests.txt
+      - name: Compare corpus coverage and parity
+        id: corpus
+        if: always() && steps.baseline.outcome == 'success' && steps.fixed.outcome == 'success'
+        run: python3 rd12/compare.py | tee results/comparison.txt
       - name: Gate
         if: always()
         env:
           BASELINE: ${{ steps.baseline.outcome }}
           FIXED: ${{ steps.fixed.outcome }}
           UPSTREAM: ${{ steps.upstream_tests.outcome }}
+          CORPUS: ${{ steps.corpus.outcome }}
         run: |
           echo "baseline=$BASELINE fixed=$FIXED upstream_tests=$UPSTREAM"
           test "$BASELINE" = success
           test "$FIXED" = success
           test "$UPSTREAM" = success
+          test "$CORPUS" = success
       - uses: actions/upload-artifact@v4
         if: always()
         with:
