@@ -30,6 +30,10 @@ jobs:
         run: |
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
           sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y libboost-all-dev libeigen3-dev ninja-build
+      - name: Check both candidate patches
+        run: |
+          git -C upstream apply --check ../submission/rd12/01-fix.patch
+          git -C upstream apply --check ../submission/rd12/02-regression.patch
       - name: Configure native probe
         run: |
           cp rd12/probe.cpp upstream/Code/GraphMol/MolStandardize/rd12_probe.cpp
@@ -77,7 +81,33 @@ jobs:
       - name: Upstream tautomer tests
         id: upstream_tests
         continue-on-error: true
-        run: ctest --test-dir build --no-tests=error --output-on-failure -R '^(molTautomerTest|molStandardizeTautomerCatch)$' | tee results/upstream-tests.txt
+        run: |
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^molTautomerTest
+      - name: Compare corpus coverage and parity
+        id: corpus
+        if: always() && steps.baseline.outcome == 'success' && steps.fixed.outcome == 'success'
+        run: python3 rd12/compare.py | tee results/comparison.txt
+      - name: Gate
+        if: always()
+        env:
+          BASELINE: ${{ steps.baseline.outcome }}
+          FIXED: ${{ steps.fixed.outcome }}
+          UPSTREAM: ${{ steps.upstream_tests.outcome }}
+          CORPUS: ${{ steps.corpus.outcome }}
+        run: |
+          echo "baseline=$BASELINE fixed=$FIXED upstream_tests=$UPSTREAM corpus=$CORPUS"
+          test "$BASELINE" = success
+          test "$FIXED" = success
+          test "$UPSTREAM" = success
+          test "$CORPUS" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rd12-review-results
+          path: results/
+ | tee results/upstream-tests.txt
+          test -x build/bin/molStandardizeTautomerCatch
+          build/bin/molStandardizeTautomerCatch | tee results/tautomer-catch.txt
       - name: Compare corpus coverage and parity
         id: corpus
         if: always() && steps.baseline.outcome == 'success' && steps.fixed.outcome == 'success'

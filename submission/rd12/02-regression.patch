@@ -1,11 +1,10 @@
 diff --git a/Code/GraphMol/MolStandardize/tautomer_catch.cpp b/Code/GraphMol/MolStandardize/tautomer_catch.cpp
 --- a/Code/GraphMol/MolStandardize/tautomer_catch.cpp
 +++ b/Code/GraphMol/MolStandardize/tautomer_catch.cpp
-@@ -70,3 +70,39 @@
-     }
-   }
- }
-+
+@@ -18,6 +18,42 @@
+ 
+ using namespace RDKit;
+ 
 +TEST_CASE("tautomer scoring prefilter is independent of aromaticity",
 +          "[tautomers]") {
 +  namespace TS = MolStandardize::TautomerScoringFunctions;
@@ -41,3 +40,7 @@ diff --git a/Code/GraphMol/MolStandardize/tautomer_catch.cpp b/Code/GraphMol/Mol
 +    CHECK(MolToSmiles(*mol) == MolToSmiles(*full));
 +  }
 +}
++
+ TEST_CASE("exclude tautomer regions") {
+   SECTION("basics") {
+     MolStandardize::CleanupParameters params;
