@@ -1,0 +1,130 @@
+name: RD-12 exact staging validation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/rd12-staging.yml', 'rd12/benchmark.cpp']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: rd12-staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RDBASE: ${{ github.workspace }}/upstream
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Johnny-Kao/rdkit
+          ref: ab79382b057a91020e2cf15afe205dfe22f9cad5
+          fetch-depth: 3
+          path: upstream
+          persist-credentials: false
+      - name: Dependencies
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install -y libboost-all-dev libeigen3-dev ninja-build clang-format
+      - name: Verify exact staging identity and formatting
+        id: format
+        continue-on-error: true
+        run: |
+          mkdir -p results
+          test "$(git -C upstream rev-parse HEAD)" = ab79382b057a91020e2cf15afe205dfe22f9cad5
+          test "$(git -C upstream rev-parse HEAD~2)" = 0618b7055a6a42522b84d1acb1fd9f19f20b2ada
+          git -C upstream diff --check 0618b7055a6a42522b84d1acb1fd9f19f20b2ada HEAD
+          git -C upstream diff --stat 0618b7055a6a42522b84d1acb1fd9f19f20b2ada HEAD
+          git -C upstream diff --name-only 0618b7055a6a42522b84d1acb1fd9f19f20b2ada HEAD
+          clang-format --version
+          git -C upstream diff -U0 0618b7055a6a42522b84d1acb1fd9f19f20b2ada HEAD -- '*.cpp' '*.h' > results/staging.diff
+          python3 rd12/check_format.py upstream results/staging.diff | tee results/format.txt
+      - name: Configure native probe
+        run: |
+          cp rd12/probe.cpp upstream/Code/GraphMol/MolStandardize/rd12_probe.cpp
+          git -C upstream restore --source=0618b7055a6a42522b84d1acb1fd9f19f20b2ada -- Code/GraphMol/MolStandardize/Tautomer.cpp Code/GraphMol/MolStandardize/Tautomer.h
+          cp rd12/benchmark.cpp upstream/Code/GraphMol/MolStandardize/rd12_benchmark.cpp
+          printf '\nrdkit_test(rd12Probe rd12_probe.cpp LINK_LIBRARIES MolStandardize)\nrdkit_test(rd12Benchmark rd12_benchmark.cpp LINK_LIBRARIES MolStandardize)\nset_target_properties(rd12Probe rd12Benchmark molStandardizeTautomerCatch PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n' >> upstream/Code/GraphMol/MolStandardize/CMakeLists.txt
+          cmake -S upstream -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DRDK_BUILD_PYTHON_WRAPPERS=OFF -DRDK_BUILD_BOOST_PYTHON_WRAPPERS=OFF \
+            -DRDK_BUILD_CPP_TESTS=ON -DRDK_INSTALL_STATIC_LIBS=OFF \
+            -DRDK_BUILD_CHEMDRAW_SUPPORT=OFF -DRDK_BUILD_COORDGEN_SUPPORT=OFF \
+            -DRDK_BUILD_MAEPARSER_SUPPORT=OFF -DRDK_BUILD_DESCRIPTORS3D=OFF \
+            -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF -DRDK_USE_BOOST_STACKTRACE=OFF \
+            -DRDK_BUILD_CAIRO_SUPPORT=OFF -DRDK_BUILD_FREETYPE_SUPPORT=OFF
+      - name: Build baseline
+        run: cmake --build build --target rd12Probe rd12Benchmark molTautomerTest molStandardizeTautomerCatch --parallel 2
+      - name: Confirm regression fails before fix
+        run: |
+          mkdir -p results
+          set +e
+          build/bin/molStandardizeTautomerCatch "tautomer scoring prefilter is independent of aromaticity" > results/regression-before.txt 2>&1
+          rc=$?
+          set -e
+          cat results/regression-before.txt
+          test "$rc" -gt 0
+          test "$rc" -lt 128
+          grep -E 'test cases:.*1 failed' results/regression-before.txt
+      - name: Run baseline
+        id: baseline
+        continue-on-error: true
+        run: |
+          mkdir -p results
+          /usr/bin/time -v -o results/baseline.resources build/bin/rd12Probe upstream/Data/NCI/first_5K.smi baseline 2>results/baseline.stderr | tee results/baseline.txt
+      - name: Benchmark baseline canonicalization
+        run: |
+          for run in 1 2 3 4 5; do
+            /usr/bin/time -f '%e %U %S %M' -o results/baseline-bench-$run.resources build/bin/rd12Benchmark upstream/Data/NCI/first_5K.smi | tee results/baseline-bench-$run.txt
+          done
+      - name: Restore exact staging source and rebuild
+        run: |
+          git -C upstream restore --source=HEAD -- Code/GraphMol/MolStandardize/Tautomer.cpp Code/GraphMol/MolStandardize/Tautomer.h
+          git -C upstream diff --exit-code HEAD -- Code/GraphMol/MolStandardize/Tautomer.cpp Code/GraphMol/MolStandardize/Tautomer.h Code/GraphMol/MolStandardize/tautomer_catch.cpp
+          cmake --build build --target rd12Probe rd12Benchmark molTautomerTest molStandardizeTautomerCatch --parallel 2
+      - name: Run fixed
+        id: fixed
+        continue-on-error: true
+        run: |
+          /usr/bin/time -v -o results/fixed.resources build/bin/rd12Probe upstream/Data/NCI/first_5K.smi fixed 2>results/fixed.stderr | tee results/fixed.txt
+      - name: Benchmark fixed canonicalization
+        run: |
+          for run in 1 2 3 4 5; do
+            /usr/bin/time -f '%e %U %S %M' -o results/fixed-bench-$run.resources build/bin/rd12Benchmark upstream/Data/NCI/first_5K.smi | tee results/fixed-bench-$run.txt
+          done
+          python3 rd12/benchmark_summary.py | tee results/benchmark-summary.txt
+      - name: Upstream tautomer tests
+        id: upstream_tests
+        continue-on-error: true
+        run: |
+          ctest --test-dir build --no-tests=error --output-on-failure -R '^molTautomerTest$' | tee results/upstream-tests.txt
+          test -x build/bin/molStandardizeTautomerCatch
+          build/bin/molStandardizeTautomerCatch | tee results/tautomer-catch.txt
+      - name: Compare corpus coverage and parity
+        id: corpus
+        if: always() && steps.baseline.outcome == 'success' && steps.fixed.outcome == 'success'
+        run: python3 rd12/compare.py | tee results/comparison.txt
+      - name: Gate
+        if: always()
+        env:
+          BASELINE: ${{ steps.baseline.outcome }}
+          FIXED: ${{ steps.fixed.outcome }}
+          UPSTREAM: ${{ steps.upstream_tests.outcome }}
+          CORPUS: ${{ steps.corpus.outcome }}
+          FORMAT: ${{ steps.format.outcome }}
+        run: |
+          echo "baseline=$BASELINE fixed=$FIXED upstream_tests=$UPSTREAM corpus=$CORPUS"
+          test "$BASELINE" = success
+          test "$FIXED" = success
+          test "$UPSTREAM" = success
+          test "$CORPUS" = success
+          test "$FORMAT" = success
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rd12-staging-results
+          path: results/
